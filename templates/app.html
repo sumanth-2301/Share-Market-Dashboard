@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Real-Time Stock Dashboard — Upgraded UI</title>
+
+  <!-- Tailwind CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+  <!-- Plotly -->
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+
+  <style>
+    :root{
+      --bg-900: #0F172A;
+      --bg-800: #0B1220;
+      --card: rgba(255,255,255,0.04);
+      --glass: rgba(255,255,255,0.04);
+      --primary: #22D3EE; /* cyan */
+      --accent: #FACC15;  /* amber */
+      --gain: #10B981;    /* green */
+      --loss: #EF4444;    /* red */
+      --muted: #94A3B8;   /* muted text */
+      --text: #E2E8F0;    /* primary text */
+    }
+
+    /* Smooth rendering and fonts */
+    html,body{font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; background: linear-gradient(180deg,#071025 0%, #071826 60%);}
+
+    /* Glassmorphism cards */
+    .glass {
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border: 1px solid rgba(255,255,255,0.04);
+      backdrop-filter: blur(8px) saturate(120%);
+    }
+
+    /* Accent button */
+    .btn-primary {
+      background: linear-gradient(90deg, rgba(34,211,238,0.12), rgba(250,204,21,0.06));
+      border: 1px solid rgba(34,211,238,0.22);
+      color: var(--primary);
+    }
+
+    /* Hover glows */
+    .hover-glow:hover { box-shadow: 0 10px 30px rgba(34,211,238,0.06); transform: translateY(-4px); }
+
+    /* Monospaced for numbers */
+    .mono { font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, "Courier New", monospace; }
+
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.06); border-radius: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    /* small helpers */
+    .tiny { font-size: .75rem; }
+    .fade-in { animation: fadeIn .28s ease both; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity:1; transform: translateY(0);} }
+
+    /* blinking for triggered alerts */
+    .blink { animation: blinker 1s linear infinite; }
+    @keyframes blinker { 50% { opacity: 0.45; } }
+
+    /* responsive heights */
+    #stock-chart { min-height: 360px; max-height: 520px; }
+    .news-scroll { max-height: 320px; overflow-y: auto; }
+
+    /* Theme toggle */
+    .toggle-track { background: linear-gradient(90deg,#0f172a,#071029); border:1px solid rgba(255,255,255,0.04); }
+  </style>
+</head>
+<body class="text-gray-100">
+
+  <div class="max-w-[1400px] mx-auto p-6">
+    <!-- Top header -->
+    <header class="flex items-center justify-between mb-6">
+      <div class="flex items-center space-x-4">
+        <div class="p-3 rounded-xl glass">
+          <h1 class="text-2xl font-extrabold tracking-tight" style="color:var(--text)">Real-Time Stock Dashboard</h1>
+          <div class="tiny text-[var(--muted)]">Interactive · Live · Alerts</div>
+        </div>
+        <div class="ml-2 text-sm text-[var(--muted)]">Pro UI · Modern palette</div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div id="current-time" class="mono tiny text-[var(--muted)]"></div>
+
+        <div id="market-status" class="px-3 py-2 rounded-lg text-sm font-semibold glass-mini mono"></div>
+
+        <div class="flex items-center gap-3">
+          <button id="theme-toggle" class="px-3 py-2 rounded-lg toggle-track tiny">Toggle Theme</button>
+          <button id="add-stock-btn" class="px-4 py-2 rounded-lg btn-primary hover-glow">+ Add Stock</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- GRID -->
+    <div class="grid grid-cols-12 gap-4">
+      <!-- Left column: Watchlist + Heatmap -->
+      <aside class="col-span-4 space-y-4">
+        <!-- Watchlist -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-semibold text-lg">My Watchlist</h2>
+            <div class="tiny text-[var(--muted)]">Live quotes · Click to open chart</div>
+          </div>
+
+          <div id="watchlist-container" class="space-y-3 max-h-[56vh] overflow-y-auto pr-2">
+            <div class="text-gray-400 italic" id="empty-watchlist">Your watchlist is empty. Add stocks to begin tracking.</div>
+          </div>
+        </section>
+
+        <!-- Heatmap -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium">Market Snapshot</h3>
+            <div class="tiny text-[var(--muted)]">Top movers</div>
+          </div>
+          <div id="heatmap" class="grid grid-cols-3 gap-2">
+            <!-- placeholders for top gainers/losers -->
+            <div class="p-2 rounded-lg bg-[rgba(255,255,255,0.02)] tiny text-center">—</div>
+            <div class="p-2 rounded-lg bg-[rgba(255,255,255,0.02)] tiny text-center">—</div>
+            <div class="p-2 rounded-lg bg-[rgba(255,255,255,0.02)] tiny text-center">—</div>
+          </div>
+          <div class="mt-3 tiny text-[var(--muted)]">Heatmap is a visual shortcut — our backend can populate this with top gainers/losers.</div>
+        </section>
+
+        <!-- Alerts -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium">Alerts</h3>
+            <div class="tiny text-[var(--muted)]">Create and manage</div>
+          </div>
+
+          <div id="alerts-container" class="space-y-2 max-h-40 overflow-y-auto pr-2">
+            <div class="text-gray-400 italic">No active alerts</div>
+          </div>
+
+          <div class="mt-4 border-t border-white/5 pt-3">
+            <div class="flex gap-2">
+              <select id="alert-stock-select" class="border rounded px-3 py-2 bg-transparent w-1/2 tiny">
+                <option value="">Select a stock</option>
+              </select>
+
+              <select id="alert-condition" class="border rounded px-3 py-2 bg-transparent tiny">
+                <option value="above">Price above</option>
+                <option value="below">Price below</option>
+                <option value="change-up">Change up %</option>
+                <option value="change-down">Change down %</option>
+              </select>
+            </div>
+
+            <div class="flex gap-2 mt-2">
+              <input id="alert-value" type="number" class="border rounded px-3 py-2 bg-transparent tiny w-1/2" placeholder="Value">
+              <button id="add-alert-btn" class="px-3 py-2 rounded-lg btn-primary tiny">Add Alert</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main chart area -->
+      <main class="col-span-5 space-y-4">
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3 gap-4">
+            <div>
+              <h2 id="chart-title" class="font-semibold text-xl">Select a stock to view chart</h2>
+              <div class="tiny text-[var(--muted)]">Interactive candlestick · Range selector below</div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <select id="timeframe-select" class="border rounded px-3 py-2 bg-transparent tiny" disabled>
+                <option value="1d">1 Day</option>
+                <option value="1wk">1 Week</option>
+                <option value="1mo" selected>1 Month</option>
+                <option value="3mo">3 Months</option>
+                <option value="6mo">6 Months</option>
+                <option value="1y">1 Year</option>
+              </select>
+              <button id="refresh-chart" class="px-3 py-2 rounded-lg tiny btn-primary">Refresh</button>
+            </div>
+          </div>
+
+          <div id="stock-chart" class="rounded-lg overflow-hidden"></div>
+
+          <div class="mt-2 flex items-center justify-between tiny text-[var(--muted)]">
+            <div>Live updates via WebSocket</div>
+            <div id="chart-footer">Tip: Click and drag to zoom on chart</div>
+          </div>
+        </section>
+
+        <!-- News feed -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium">Market News</h3>
+            <div class="tiny text-[var(--muted)]">Latest headlines · sentiment</div>
+          </div>
+
+          <div id="news-container" class="space-y-3 news-scroll pr-2">
+            <div class="text-center py-10">
+              <div class="mx-auto w-24 h-24 rounded-lg bg-[rgba(255,255,255,0.02)] flex items-center justify-center">📰</div>
+              <p class="tiny text-[var(--muted)] mt-3">Loading market news...</p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right column: Controls, mini profile, quick actions -->
+      <aside class="col-span-3 space-y-4">
+        <!-- Quick controls -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium">Quick Actions</h3>
+            <div class="tiny text-[var(--muted)]">Utilities</div>
+          </div>
+
+          <div class="space-y-2">
+            <button id="clear-watchlist" class="w-full px-3 py-2 rounded-lg border tiny">Clear Watchlist</button>
+            <button id="export-watchlist" class="w-full px-3 py-2 rounded-lg btn-primary tiny">Export Watchlist</button>
+            <button id="import-sample" class="w-full px-3 py-2 rounded-lg border tiny">Import Sample (AAPL,MSFT,GOOGL)</button>
+          </div>
+        </section>
+
+        <!-- Mini profile / Info -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 bg-gradient-to-tr from-[#22D3EE] to-[#FACC15] rounded-full flex items-center justify-center text-black font-bold">FP</div>
+            <div>
+              <div class="font-semibold">Finance Pro</div>
+              <div class="tiny text-[var(--muted)]">Dashboard Edition</div>
+            </div>
+          </div>
+
+          <div class="mt-4 tiny text-[var(--muted)]">
+            Tip: Add alerts to get notified when a target is hit. You can persist watchlist locally.
+          </div>
+        </section>
+
+        <!-- Placeholder for additional widgets -->
+        <section class="glass p-4 rounded-2xl shadow-lg">
+          <h4 class="font-medium mb-2">Extras</h4>
+          <div class="tiny text-[var(--muted)]">You can integrate portfolio value, news filters, or export options here.</div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Add Stock Modal -->
+  <div id="add-stock-modal" class="fixed inset-0 bg-black/50 flex items-center justify-center hidden z-50">
+    <div class="bg-[rgba(6,10,18,0.9)] border border-white/5 glass p-6 rounded-2xl w-full max-w-md">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-semibold">Add Stock to Watchlist</h3>
+        <button id="cancel-add-stock" class="tiny px-2 py-1 rounded-lg border">Close</button>
+      </div>
+      <div class="mb-4">
+        <label class="tiny text-[var(--muted)] mb-2 block">Stock Symbol</label>
+        <input id="stock-symbol" type="text" class="w-full px-3 py-2 rounded-lg bg-transparent border" placeholder="e.g. AAPL, MSFT">
+        <div class="tiny text-[var(--muted)] mt-2">Use valid stock symbols like <span class="mono">AAPL</span>, <span class="mono">MSFT</span>, <span class="mono">GOOGL</span></div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="confirm-add-stock" class="px-3 py-2 rounded-lg btn-primary">Add Stock</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- audio for alerts -->
+  <audio id="alert-sound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+
+  <!-- SCRIPT -->
+  <script>
+    /******************************
+     * Config & Global Variables
+     ******************************/
+    let currentStock = null;
+    let watchlist = [];
+    let alerts = [];
+    let socket = null;
+
+    // Change this to your backend URL
+    const API_BASE_URL = 'http://localhost:8000';
+
+    // DOM elements
+    const elements = {
+      currentTime: document.getElementById('current-time'),
+      marketStatus: document.getElementById('market-status'),
+      watchlistContainer: document.getElementById('watchlist-container'),
+      emptyWatchlist: document.getElementById('empty-watchlist'),
+      chartTitle: document.getElementById('chart-title'),
+      stockChart: document.getElementById('stock-chart'),
+      timeframeSelect: document.getElementById('timeframe-select'),
+      refreshChart: document.getElementById('refresh-chart'),
+      newsContainer: document.getElementById('news-container'),
+      alertsContainer: document.getElementById('alerts-container'),
+      alertStockSelect: document.getElementById('alert-stock-select'),
+      alertCondition: document.getElementById('alert-condition'),
+      alertValue: document.getElementById('alert-value'),
+      addAlertBtn: document.getElementById('add-alert-btn'),
+      addStockBtn: document.getElementById('add-stock-btn'),
+      addStockModal: document.getElementById('add-stock-modal'),
+      stockSymbol: document.getElementById('stock-symbol'),
+      cancelAddStock: document.getElementById('cancel-add-stock'),
+      confirmAddStock: document.getElementById('confirm-add-stock'),
+      alertSound: document.getElementById('alert-sound'),
+      themeToggle: document.getElementById('theme-toggle'),
+      clearWatchlist: document.getElementById('clear-watchlist'),
+      exportWatchlist: document.getElementById('export-watchlist'),
+      importSample: document.getElementById('import-sample'),
+      heatmap: document.getElementById('heatmap')
+    };
+
+    /******************************
+     * Initialization
+     ******************************/
+    document.addEventListener('DOMContentLoaded', async () => {
+      updateCurrentTime();
+      setInterval(updateCurrentTime, 1000);
+
+      setupModalHandlers();
+      initializeWebSocket();
+      await loadInitialData();
+      fetchMarketNews();
+
+      // Quick actions
+      elements.clearWatchlist.addEventListener('click', () => { if(confirm('Clear your watchlist?')) { watchlist=[]; saveWatchlist(); updateWatchlistUI(); updateAlertStockSelect(); }});
+      elements.exportWatchlist.addEventListener('click', () => { downloadJSON(watchlist, 'watchlist.json'); });
+      elements.importSample.addEventListener('click', async () => {
+        const sample = ['AAPL','MSFT','GOOGL'];
+        for(const s of sample) { if(!watchlist.find(w=>w.symbol===s)) await addStockToWatchlist(s); }
+      });
+
+      // Theme toggle (simple)
+      elements.themeToggle.addEventListener('click', () => {
+        document.documentElement.classList.toggle('light-theme');
+        if(document.documentElement.classList.contains('light-theme')) {
+          document.body.style.background = 'linear-gradient(180deg,#f7fafc,#eef2ff)';
+          document.documentElement.style.setProperty('--text','#0b1220');
+          document.documentElement.style.setProperty('--muted','#58616a');
+        } else {
+          document.body.style.background = 'linear-gradient(180deg,#071025,#071826)';
+          document.documentElement.style.setProperty('--text','#E2E8F0');
+          document.documentElement.style.setProperty('--muted','#94A3B8');
+        }
+      });
+    });
+
+    /******************************
+     * Time & Market Status
+     ******************************/
+    function updateCurrentTime() {
+      const now = new Date();
+      elements.currentTime.textContent = now.toLocaleString('en-US', {
+        weekday: 'short', year: 'numeric', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+
+      // Market check approximate: 9:30 - 16:00 local (assuming user's timezone; you may adjust)
+      const hours = now.getHours();
+      const minutes = now.getMinutes();
+      const isMarketOpen = (hours > 9 || (hours === 9 && minutes >= 30)) && hours < 16;
+      elements.marketStatus.textContent = `Market: ${isMarketOpen ? 'Open' : 'Closed'}`;
+      elements.marketStatus.style.color = isMarketOpen ? 'var(--gain)' : 'var(--loss)';
+      elements.marketStatus.className = isMarketOpen ? 'mono tiny font-semibold' : 'mono tiny font-semibold';
+    }
+
+    /******************************
+     * Modal & Handlers
+     ******************************/
+    function setupModalHandlers() {
+      elements.addStockBtn.addEventListener('click', () => {
+        elements.addStockModal.classList.remove('hidden');
+        elements.stockSymbol.focus();
+      });
+
+      elements.cancelAddStock.addEventListener('click', () => {
+        elements.addStockModal.classList.add('hidden');
+        elements.stockSymbol.value = '';
+      });
+
+      elements.confirmAddStock.addEventListener('click', async () => {
+        const symbol = elements.stockSymbol.value.trim().toUpperCase();
+        if(symbol) {
+          await addStockToWatchlist(symbol);
+          elements.addStockModal.classList.add('hidden');
+          elements.stockSymbol.value = '';
+        }
+      });
+
+      elements.addAlertBtn.addEventListener('click', () => {
+        const stockSymbol = elements.alertStockSelect.value;
+        const condition = elements.alertCondition.value;
+        const value = parseFloat(elements.alertValue.value);
+        if(stockSymbol && !isNaN(value)) {
+          addAlert(stockSymbol, condition, value);
+          elements.alertValue.value = '';
+        }
+      });
+
+      elements.refreshChart.addEventListener('click', () => {
+        if(currentStock) loadStockChart(currentStock, elements.timeframeSelect.value);
+      });
+
+      elements.timeframeSelect.addEventListener('change', () => {
+        if(currentStock) loadStockChart(currentStock, elements.timeframeSelect.value);
+      });
+    }
+
+    /******************************
+     * WebSocket (live updates)
+     ******************************/
+    function initializeWebSocket() {
+      try {
+        socket = new WebSocket(`ws://localhost:8000/ws`);
+      } catch(err) {
+        console.warn('WebSocket initialization failed', err);
+        return;
+      }
+
+      socket.onopen = () => {
+        console.log('WebSocket connected');
+        if(watchlist.length>0) {
+          socket.send(JSON.stringify({ type:'subscribe', symbols: watchlist.map(s=>s.symbol) }));
+        }
+      };
+
+      socket.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if(data.type === 'price_update'){
+          updateStockPrice(data.symbol, data.price, data.change, data.changePercent);
+          checkAlerts(data.symbol, data.price, data.changePercent);
+        }
+      };
+
+      socket.onclose = () => {
+        console.log('WebSocket closed — reconnecting in 5s');
+        setTimeout(initializeWebSocket, 5000);
+      };
+
+      socket.onerror = (err) => console.error('WebSocket error', err);
+    }
+
+    /******************************
+     * Initial load
+     ******************************/
+    async function loadInitialData() {
+      try {
+        const savedWatchlist = localStorage.getItem('stockWatchlist');
+        if(savedWatchlist){ watchlist = JSON.parse(savedWatchlist); for(const s of watchlist){ await fetchStockData(s.symbol); } updateWatchlistUI(); }
+
+        if(watchlist.length>0){
+          currentStock = watchlist[0].symbol;
+          elements.chartTitle.textContent = `${currentStock} - Price Chart`;
+          loadStockChart(currentStock, '1mo');
+          elements.timeframeSelect.disabled = false;
+        }
+
+        updateAlertStockSelect();
+
+        const savedAlerts = localStorage.getItem('stockAlerts');
+        if(savedAlerts){ alerts = JSON.parse(savedAlerts); updateAlertsUI(); }
+      } catch(err){ console.error('Error loading initial data', err); }
+    }
+
+    /******************************
+     * Fetch stock / history / news
+     ******************************/
+    async function fetchStockData(symbol) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/stock/${symbol}`);
+        const data = await res.json();
+        if(data.error){ console.error('API error', data.error); return false; }
+
+        const existing = watchlist.find(w=>w.symbol===symbol);
+        if(existing){
+          existing.price = data.price;
+          existing.change = data.change;
+          existing.changePercent = data.changePercent;
+          existing.name = data.name || symbol;
+          existing.logo = data.logo || `https://logo.clearbit.com/${symbol}.com`;
+        } else {
+          watchlist.push({
+            symbol,
+            price: data.price,
+            change: data.change,
+            changePercent: data.changePercent,
+            name: data.name || symbol,
+            logo: data.logo || `https://logo.clearbit.com/${symbol}.com`
+          });
+          if(socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type:'subscribe', symbols: [symbol] }));
+          }
+        }
+        saveWatchlist();
+        return true;
+      } catch(err){
+        console.error('fetchStockData failed', err);
+        return false;
+      }
+    }
+
+    async function loadStockChart(symbol, timeframe) {
+      try {
+        elements.stockChart.innerHTML = '<div class="flex items-center justify-center h-64"><div class="spinner-border animate-spin h-12 w-12 rounded-full border-t-2 border-b-2"></div></div>';
+        const res = await fetch(`${API_BASE_URL}/stock/${symbol}/history?timeframe=${timeframe}`);
+        const data = await res.json();
+        if(data.error){ elements.stockChart.innerHTML = `<div class="p-4 text-red-400">${data.error}</div>`; return; }
+
+        const trace = {
+          x: data.dates,
+          close: data.close,
+          high: data.high,
+          low: data.low,
+          open: data.open,
+          type: 'candlestick',
+          name: symbol,
+          increasing: { line: { color: '#10B981' } },
+          decreasing: { line: { color: '#EF4444' } }
+        };
+
+        const layout = {
+          title: `${symbol} Price Chart`,
+          xaxis: { rangeslider: { visible:false }, title: 'Date' },
+          yaxis: { title: 'Price (USD)' },
+          margin: { l: 40, r: 10, t: 30, b: 40 },
+          paper_bgcolor: 'transparent',
+          plot_bgcolor: 'transparent',
+          showlegend: false
+        };
+
+        Plotly.newPlot('stock-chart', [trace], layout, { responsive:true });
+      } catch(err){
+        console.error('Error loading chart', err);
+        elements.stockChart.innerHTML = '<div class="p-4 text-red-400">Failed to load chart data</div>';
+      }
+    }
+
+    async function fetchMarketNews() {
+      try {
+        elements.newsContainer.innerHTML = `<div class="text-center py-10"><div class="mx-auto w-20 h-20 rounded-lg bg-[rgba(255,255,255,0.02)] flex items-center justify-center">📰</div><p class="tiny text-[var(--muted)] mt-3">Loading market news...</p></div>`;
+        const res = await fetch(`${API_BASE_URL}/news`);
+        const newsItems = await res.json();
+        if(newsItems.error){ elements.newsContainer.innerHTML = `<div class="text-red-400 p-4">${newsItems.error}</div>`; return; }
+
+        elements.newsContainer.innerHTML = '';
+        newsItems.forEach((news, index) => {
+          const sentimentClass = news.sentiment === 'positive' ? 'text-[var(--gain)]' : news.sentiment === 'negative' ? 'text-[var(--loss)]' : 'text-[var(--muted)]';
+          const sentimentIcon = news.sentiment === 'positive' ? '↑' : news.sentiment === 'negative' ? '↓' : '→';
+          const published = new Date(news.published_at || Date.now()).toLocaleString();
+
+          const node = document.createElement('div');
+          node.className = 'p-3 rounded-lg bg-[rgba(255,255,255,0.02)] fade-in';
+          node.innerHTML = `
+            <div class="flex gap-3">
+              <div class="w-12 h-12 bg-[rgba(255,255,255,0.02)] rounded-lg flex items-center justify-center tiny">${news.source ? news.source[0] : 'N'}</div>
+              <div class="flex-1">
+                <div class="flex items-start justify-between">
+                  <h4 class="font-medium">${news.title}</h4>
+                  <div class="tiny ${sentimentClass} mono">${sentimentIcon} ${news.sentiment || 'neutral'}</div>
+                </div>
+                <p class="tiny text-[var(--muted)] mt-1">${news.summary || ''}</p>
+                <div class="tiny text-[var(--muted)] mt-2 flex justify-between">
+                  <span>${news.source || ''}</span>
+                  <span>${published}</span>
+                </div>
+              </div>
+            </div>
+          `;
+          elements.newsContainer.appendChild(node);
+        });
+      } catch(err){
+        console.error('Failed news fetch', err);
+        elements.newsContainer.innerHTML = '<div class="text-red-400 p-4">Failed to load market news</div>';
+      }
+    }
+
+    /******************************
+     * Watchlist UI helpers
+     ******************************/
+    function updateWatchlistUI() {
+      if(watchlist.length === 0){
+        elements.emptyWatchlist.classList.remove('hidden');
+        elements.watchlistContainer.innerHTML = '';
+        elements.watchlistContainer.appendChild(elements.emptyWatchlist);
+        return;
+      }
+
+      elements.emptyWatchlist.classList.add('hidden');
+      elements.watchlistContainer.innerHTML = '';
+
+      watchlist.forEach(stock => {
+        const changeClass = stock.change >= 0 ? 'text-[var(--gain)]' : 'text-[var(--loss)]';
+        const changeSign = stock.change >= 0 ? '+' : '';
+        const logo = stock.logo || `https://logo.clearbit.com/${stock.symbol}.com`;
+
+        const el = document.createElement('div');
+        el.className = `p-3 rounded-lg bg-[rgba(255,255,255,0.02)] flex items-center justify-between hover-glow cursor-pointer fade-in`;
+        el.id = `stock-${stock.symbol}`;
+        el.dataset.symbol = stock.symbol;
+
+        el.innerHTML = `
+          <div class="flex items-center gap-3">
+            <img src="${logo}" onerror="this.style.opacity=0.25; this.src='https://placehold.co/40x40?text=${stock.symbol}'" alt="${stock.symbol}" class="w-10 h-10 rounded-full">
+            <div>
+              <div class="font-semibold">${stock.symbol}</div>
+              <div class="tiny text-[var(--muted)]">${stock.name || 'N/A'}</div>
+            </div>
+          </div>
+          <div class="text-right mono">
+            <div class="font-medium text-[var(--text)]">$${(stock.price||0).toFixed(2)}</div>
+            <div class="tiny ${changeClass}">${changeSign}${(stock.change||0).toFixed(2)} (${changeSign}${(stock.changePercent||0).toFixed(2)}%)</div>
+          </div>
+        `;
+
+        el.addEventListener('click', () => {
+          currentStock = stock.symbol;
+          elements.chartTitle.textContent = `${currentStock} - Price Chart`;
+          loadStockChart(currentStock, elements.timeframeSelect.value);
+          elements.timeframeSelect.disabled = false;
+
+          document.querySelectorAll('[id^="stock-"]').forEach(c=>c.classList.remove('ring-2','ring-blue-500'));
+          el.classList.add('ring-2','ring-[rgba(34,211,238,0.18)]');
+        });
+
+        elements.watchlistContainer.appendChild(el);
+      });
+    }
+
+    function updateStockPrice(symbol, price, change, changePercent) {
+      const idx = watchlist.findIndex(s=>s.symbol===symbol);
+      if(idx === -1) return;
+      const stock = watchlist[idx];
+      const priceChanged = stock.price !== price;
+      stock.price = price;
+      stock.change = change;
+      stock.changePercent = changePercent;
+
+      // update UI node
+      const stockElement = document.getElementById(`stock-${symbol}`);
+      if(stockElement){
+        const changeClass = change >= 0 ? 'text-[var(--gain)]' : 'text-[var(--loss)]';
+        const changeSign = change >= 0 ? '+' : '';
+        const priceElement = stockElement.querySelector('.mono');
+        if(priceElement){
+          priceElement.innerHTML = `<div class="font-medium text-[var(--text)]">$${price.toFixed(2)}</div>
+                                    <div class="tiny ${changeClass}">${changeSign}${change.toFixed(2)} (${changeSign}${changePercent.toFixed(2)}%)</div>`;
+        }
+        if(priceChanged){
+          stockElement.classList.add('bg-[rgba(34,211,238,0.03)]');
+          setTimeout(()=>stockElement.classList.remove('bg-[rgba(34,211,238,0.03)]'), 500);
+        }
+      }
+      saveWatchlist();
+    }
+
+    /******************************
+     * Alerts
+     ******************************/
+    function addAlert(stockSymbol, condition, value){
+      const alertId = Date.now();
+      const newAlert = { id: alertId, symbol: stockSymbol, condition, value, active:true, triggered:false };
+      alerts.push(newAlert);
+      saveAlerts();
+      updateAlertsUI();
+    }
+
+    function updateAlertsUI(){
+      if(alerts.length === 0){ elements.alertsContainer.innerHTML = '<div class="text-gray-400 italic">No active alerts</div>'; return; }
+      elements.alertsContainer.innerHTML = '';
+      alerts.forEach(alert => {
+        const conditionText = getConditionText(alert.condition);
+        const alertClass = alert.triggered ? 'bg-[rgba(250,204,21,0.09)] border-l-4 border-[#FACC15] blink' : 'bg-[rgba(255,255,255,0.02)]';
+        const wrapper = document.createElement('div');
+        wrapper.className = `p-2 rounded-lg ${alertClass} flex items-center justify-between`;
+        wrapper.innerHTML = `
+          <div>
+            <div class="font-medium">${alert.symbol}</div>
+            <div class="tiny text-[var(--muted)]">${conditionText} ${alert.value}</div>
+            ${alert.triggered ? `<div class="tiny text-[var(--muted)] mt-1">Triggered at ${new Date(alert.triggeredAt).toLocaleString()}</div>` : ''}
+          </div>
+          <div>
+            <button class="delete-alert tiny text-red-400">Delete</button>
+          </div>
+        `;
+        wrapper.querySelector('.delete-alert').addEventListener('click', (e)=>{ e.stopPropagation(); deleteAlert(alert.id); });
+        elements.alertsContainer.appendChild(wrapper);
+      });
+    }
+
+    function getConditionText(condition){
+      switch(condition){
+        case 'above': return 'Price above';
+        case 'below': return 'Price below';
+        case 'change-up': return 'Change up % more than';
+        case 'change-down': return 'Change down % more than';
+        default: return '';
+      }
+    }
+
+    function checkAlerts(symbol, price, changePercent){
+      alerts.forEach(alert => {
+        if(alert.symbol === symbol && alert.active && !alert.triggered){
+          let met = false;
+          switch(alert.condition){
+            case 'above': met = price > alert.value; break;
+            case 'below': met = price < alert.value; break;
+            case 'change-up': met = changePercent > alert.value; break;
+            case 'change-down': met = changePercent < -alert.value; break;
+          }
+          if(met){
+            alert.triggered = true;
+            alert.triggeredAt = new Date().toISOString();
+            saveAlerts();
+            updateAlertsUI();
+            showAlertNotification(alert);
+          }
+        }
+      });
+    }
+
+    function showAlertNotification(alert){
+      // play sound
+      try { elements.alertSound.currentTime = 0; elements.alertSound.play(); } catch(e){}
+
+      const notification = document.createElement('div');
+      notification.className = 'fixed bottom-6 right-6 bg-[rgba(250,204,21,0.12)] border-l-4 border-[#FACC15] text-[var(--text)] p-4 rounded-lg shadow-lg z-60';
+      notification.innerHTML = `
+        <div class="flex items-center gap-3">
+          <div class="font-semibold">Alert Triggered</div>
+          <div class="tiny text-[var(--muted)]">${alert.symbol}</div>
+          <div class="ml-auto tiny text-[var(--muted)]">${getConditionText(alert.condition)} ${alert.value}</div>
+          <button class="ml-2 tiny close-notif">Close</button>
+        </div>
+      `;
+      notification.querySelector('.close-notif').addEventListener('click', () => notification.remove());
+      document.body.appendChild(notification);
+      setTimeout(()=>notification.remove(), 10000);
+    }
+
+    function deleteAlert(alertId){
+      alerts = alerts.filter(a => a.id !== alertId);
+      saveAlerts();
+      updateAlertsUI();
+    }
+
+    /******************************
+     * Helpers: Add stock & utilities
+     ******************************/
+    async function addStockToWatchlist(symbol){
+      if(watchlist.some(s=>s.symbol===symbol)){ alert(`${symbol} is already in your watchlist.`); return; }
+      // loading placeholder
+      elements.emptyWatchlist?.classList.add('hidden');
+      const placeholder = document.createElement('div');
+      placeholder.className = 'p-3 rounded-lg bg-[rgba(255,255,255,0.01)] animate-pulse';
+      placeholder.id = `stock-${symbol}-loading`;
+      placeholder.innerHTML = `<div class="flex justify-between"><div>${symbol}</div><div>Loading..</div></div>`;
+      elements.watchlistContainer.appendChild(placeholder);
+
+      const success = await fetchStockData(symbol);
+      document.getElementById(`stock-${symbol}-loading`)?.remove();
+      if(success){
+        updateWatchlistUI();
+        if(watchlist.length === 1){
+          currentStock = symbol;
+          elements.chartTitle.textContent = `${currentStock} - Price Chart`;
+          loadStockChart(currentStock, '1mo');
+          elements.timeframeSelect.disabled = false;
+        }
+        updateAlertStockSelect();
+      } else {
+        alert(`Failed to add ${symbol}. Check symbol or backend.`);
+        if(watchlist.length === 0) elements.emptyWatchlist.classList.remove('hidden');
+      }
+    }
+
+    function updateAlertStockSelect(){
+      elements.alertStockSelect.innerHTML = '<option value="">Select a stock</option>';
+      watchlist.forEach(s => elements.alertStockSelect.innerHTML += `<option value="${s.symbol}">${s.symbol}</option>`);
+      elements.alertStockSelect.disabled = watchlist.length === 0;
+    }
+
+    function saveWatchlist(){ localStorage.setItem('stockWatchlist', JSON.stringify(watchlist)); }
+    function saveAlerts(){ localStorage.setItem('stockAlerts', JSON.stringify(alerts)); }
+
+    /******************************
+     * Utility: export JSON
+     ******************************/
+    function downloadJSON(obj, filename){
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type:'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      a.remove(); URL.revokeObjectURL(url);
+    }
+
+    /******************************
+     * Small extras: fill heatmap with top gainers/losers if backend has them
+     ******************************/
+    async function populateHeatmap(){
+      try {
+        const res = await fetch(`${API_BASE_URL}/market/heatmap`); // optional endpoint
+        if(!res.ok) return;
+        const data = await res.json();
+        if(!Array.isArray(data.items)) return;
+        elements.heatmap.innerHTML = '';
+        data.items.slice(0,9).forEach(item => {
+          const tile = document.createElement('div');
+          const up = (item.changePercent||0) >= 0;
+          tile.className = `p-2 rounded-lg ${up ? 'bg-[linear-gradient(180deg,rgba(16,185,129,0.06),rgba(16,185,129,0.02))]' : 'bg-[linear-gradient(180deg,rgba(239,68,68,0.06),rgba(239,68,68,0.02))]' } tiny text-center`;
+          tile.innerHTML = `<div class="font-semibold">${item.symbol}</div><div class="mono">${(item.changePercent||0).toFixed(2)}%</div>`;
+          elements.heatmap.appendChild(tile);
+        });
+      } catch(e){ /* ignore */ }
+    }
+    // Attempt to populate heatmap on load (silent fail if endpoint missing)
+    populateHeatmap();
+
+    /******************************
+     * Initial helper to ensure UI updates if user reloads
+     ******************************/
+    // If watchlist present, ensure UI is updated
+    (function resumeUI(){
+      const saved = localStorage.getItem('stockWatchlist');
+      if(saved){
+        try { watchlist = JSON.parse(saved); updateWatchlistUI(); updateAlertStockSelect(); } catch(e){}
+      }
+    })();
+
+  </script>
+</body>
+</html>

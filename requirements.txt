@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+yfinance
+aiohttp
+vaderSentiment
+python-dotenv
+pydantic
